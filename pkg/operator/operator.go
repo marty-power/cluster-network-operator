@@ -26,6 +26,7 @@ import (
 
 	cnoclient "github.com/openshift/cluster-network-operator/pkg/client"
 	"github.com/openshift/cluster-network-operator/pkg/controller"
+	"github.com/openshift/cluster-network-operator/pkg/controller/apiserverconfig"
 	"github.com/openshift/cluster-network-operator/pkg/controller/connectivitycheck"
 	"github.com/openshift/cluster-network-operator/pkg/controller/statusmanager"
 	"github.com/openshift/cluster-network-operator/pkg/hypershift"
@@ -138,6 +139,12 @@ func RunOperator(ctx context.Context, controllerConfig *controllercmd.Controller
 	featureGates, err := featureGateAccessor.CurrentFeatureGates()
 	if err != nil {
 		return err
+	}
+
+	// Add APIServer config observer controller
+	klog.Info("Adding APIServer config observer controller")
+	if err := apiserverconfig.Add(o.manager, o.StatusManager, o.client, featureGates, configInformers, controllerConfig.EventRecorder); err != nil {
+		return fmt.Errorf("failed to add apiserverconfig controller to manager: %w", err)
 	}
 
 	// Add controller-runtime controllers

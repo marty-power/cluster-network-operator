@@ -16,6 +16,7 @@ import (
 	operv1 "github.com/openshift/api/operator/v1"
 	"github.com/openshift/cluster-network-operator/pkg/bootstrap"
 	cnoclient "github.com/openshift/cluster-network-operator/pkg/client"
+	"github.com/openshift/cluster-network-operator/pkg/controller/apiserverconfig"
 	"github.com/openshift/cluster-network-operator/pkg/hypershift"
 	"github.com/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
@@ -97,7 +98,7 @@ func Render(operConf *operv1.NetworkSpec, clusterConf *configv1.NetworkSpec, man
 	objs = append(objs, o...)
 
 	// render network diagnostics
-	o, err = renderNetworkDiagnostics(operConf, clusterConf, manifestDir)
+	o, err = renderNetworkDiagnostics(operConf, clusterConf, manifestDir, client)
 	if err != nil {
 		return nil, progressing, err
 	}
@@ -722,7 +723,7 @@ func renderMultiNetworkpolicy(conf *operv1.NetworkSpec, manifestDir string) ([]*
 }
 
 // renderNetworkDiagnostics renders the connectivity checks
-func renderNetworkDiagnostics(operConf *operv1.NetworkSpec, clusterConf *configv1.NetworkSpec, manifestDir string) ([]*uns.Unstructured, error) {
+func renderNetworkDiagnostics(operConf *operv1.NetworkSpec, clusterConf *configv1.NetworkSpec, manifestDir string, client cnoclient.Client) ([]*uns.Unstructured, error) {
 	// network diagnostics feature is disabled when clusterConf.NetworkDiagnostics.Mode is set to "Disabled"
 	// or when clusterConf.NetworkDiagnostics is empty and the legacy operConf.DisableNetworkDiagnostics is true
 	if clusterConf.NetworkDiagnostics.Mode == configv1.NetworkDiagnosticsDisabled ||
@@ -730,10 +731,20 @@ func renderNetworkDiagnostics(operConf *operv1.NetworkSpec, clusterConf *configv
 		return nil, nil
 	}
 
+	// Get TLS configuration from APIServer config observer
+	ctx := context.TODO()
+	minTLSVersion, cipherSuites, err := apiserverconfig.GetTLSConfig(ctx, client)
+	if err != nil {
+		log.Printf("Warning: failed to get TLS config from APIServer, using defaults: %v", err)
+		// Continue with defaults - GetTLSConfig returns defaults on error
+	}
+
 	data := render.MakeRenderData()
 	data.Data["ReleaseVersion"] = os.Getenv("RELEASE_VERSION")
 	data.Data["NetworkCheckSourceImage"] = os.Getenv("NETWORK_CHECK_SOURCE_IMAGE")
 	data.Data["NetworkCheckTargetImage"] = os.Getenv("NETWORK_CHECK_TARGET_IMAGE")
+	data.Data["TLSMinVersion"] = minTLSVersion
+	data.Data["TLSCipherSuites"] = formatTLSCipherSuites(cipherSuites)
 	defaultNodeSelector := map[string]string{"kubernetes.io/os": "linux"}
 	data.Data["NetworkCheckSourceNodeSelector"] = defaultNodeSelector
 	if clusterConf.NetworkDiagnostics.SourcePlacement.NodeSelector != nil {
@@ -754,6 +765,18 @@ func renderNetworkDiagnostics(operConf *operv1.NetworkSpec, clusterConf *configv
 	}
 
 	return manifests, nil
+}
+
+// formatTLSCipherSuites formats cipher suites for use in kube-rbac-proxy command line
+func formatTLSCipherSuites(cipherSuites []string) string {
+	result := ""
+	for i, suite := range cipherSuites {
+		if i > 0 {
+			result += ","
+		}
+		result += suite
+	}
+	return result
 }
 
 // renderNetworkPublic renders the common objects related to the openshift-network-features configmap

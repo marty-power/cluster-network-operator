@@ -38,6 +38,7 @@ import (
 
 	"github.com/openshift/cluster-network-operator/pkg/bootstrap"
 	cnoclient "github.com/openshift/cluster-network-operator/pkg/client"
+	"github.com/openshift/cluster-network-operator/pkg/controller/apiserverconfig"
 	"github.com/openshift/cluster-network-operator/pkg/hypershift"
 	"github.com/openshift/cluster-network-operator/pkg/names"
 	"github.com/openshift/cluster-network-operator/pkg/render"
@@ -111,6 +112,17 @@ func renderOVNKubernetes(conf *operv1.NetworkSpec, bootstrapResult *bootstrap.Bo
 	}
 	data.Data["KubeRBACProxyImage"] = os.Getenv("KUBE_RBAC_PROXY_IMAGE")
 	data.Data["Socks5ProxyImage"] = os.Getenv("SOCKS5_PROXY_IMAGE")
+
+	// Get TLS configuration from APIServer config observer
+	ctx := context.TODO()
+	minTLSVersion, cipherSuites, err := apiserverconfig.GetTLSConfig(ctx, client)
+	if err != nil {
+		klog.Warningf("Failed to get TLS config from APIServer, using defaults: %v", err)
+		// Continue with defaults - GetTLSConfig returns defaults on error
+	}
+	data.Data["TLSMinVersion"] = minTLSVersion
+	data.Data["TLSCipherSuites"] = formatTLSCipherSuitesForKubeRBACProxy(cipherSuites)
+
 	data.Data["KUBERNETES_SERVICE_HOST"] = apiServer.Host
 	data.Data["KUBERNETES_SERVICE_PORT"] = apiServer.Port
 	data.Data["K8S_APISERVER"] = "https://" + net.JoinHostPort(apiServer.Host, apiServer.Port)
@@ -2050,6 +2062,18 @@ func validateOVNKubernetesSubnet(name, subnet string, otherSubnets *iputil.IPPoo
 		return fmt.Errorf("whole or subset of %s CIDR %s is already in use: %s", name, subnet, err)
 	}
 	return nil
+}
+
+// formatTLSCipherSuitesForKubeRBACProxy formats cipher suites for use in kube-rbac-proxy --tls-cipher-suites flag
+func formatTLSCipherSuitesForKubeRBACProxy(cipherSuites []string) string {
+	result := ""
+	for i, suite := range cipherSuites {
+		if i > 0 {
+			result += ","
+		}
+		result += suite
+	}
+	return result
 }
 
 // getOVNKubernetesConfigOverrides retrieves OVN Kubernetes configuration overrides from the
